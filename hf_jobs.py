@@ -15,7 +15,8 @@ from preflight import check_metadata
 HERE = Path(__file__).resolve().parent
 IMAGE = 'pytorch/pytorch:2.8.0-cuda12.8-cudnn9-devel@sha256:a7103283ea7113e10ae5d014bd2342acebda0bc53164b2f7b1dd6eb7a766bdb6'
 SOURCES = ('moediet.py', 'probes.py', 'routing.py', 'fidelity.py', 'gguf_export.py', 'llama_tools.py',
-           'run.py', 'hf_jobs.py', 'requirements.txt', 'requirements-q4.txt', 'requirements-qwen3next.txt',
+           'run.py', 'hf_jobs.py', 'pairlab.py', 'requirements.txt', 'requirements-q4.txt',
+           'requirements-qwen3next.txt',
            'architecture.py', 'adapters.py',
            'preflight.py', *(f'architectures/{name}.json' for name in BUILTINS))
 # No model, token, local commands, or user-supplied values are interpolated into this program.
@@ -66,6 +67,9 @@ def submit(cfg):
                    'architecture': plan['architecture'],
                    'requirements': cfg.get('requirements', 'requirements.txt'),
                    'build': {**cfg['build'], 'revision': source.sha}}
+        if cfg.get('experiment'):
+            payload['experiment'] = cfg['experiment']
+            payload['pairlab'] = cfg.get('pairlab', {})
         if cfg.get('corpus'):
             shutil.copyfile(cfg['corpus'], stage / 'corpus.json')
             payload['corpus'] = 'corpus.json'
@@ -96,7 +100,11 @@ def worker():
         print(f'Salvato: https://huggingface.co/{repo}/tree/{commit.oid}/{remote_path}', flush=True)
 
     with tempfile.TemporaryDirectory(prefix='moediet-result-') as tmp:
-        execute(cfg, Path(tmp) / 'result', publish=persist)
+        if cfg.get('experiment') == 'pairlab':
+            import pairlab
+            pairlab.job_main(cfg, Path(tmp) / 'result', publish=persist)
+        else:
+            execute(cfg, Path(tmp) / 'result', publish=persist)
 
 
 if __name__ == '__main__':

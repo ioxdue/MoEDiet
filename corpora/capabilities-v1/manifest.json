@@ -1,0 +1,59 @@
+{
+  "seed": 20261107,
+  "generator": "generate.py",
+  "splits": {
+    "calibration": {
+      "count": 21,
+      "sha256": "4d7d227bfd436e972717702c468e4b74bdb0f221565ebbfa3646695be00435db",
+      "families": [
+        "abstraction",
+        "constraints",
+        "evidence",
+        "graphs",
+        "programs",
+        "rules",
+        "tables",
+        "tools",
+        "uncertainty"
+      ]
+    },
+    "development": {
+      "count": 21,
+      "sha256": "3c2bc0cc093a4ef8ffbc44ba2e2ac0b20ee532fa65b93386f87100f00f7e97b7",
+      "families": [
+        "abstraction",
+        "constraints",
+        "evidence",
+        "graphs",
+        "programs",
+        "rules",
+        "tables",
+        "tools",
+        "uncertainty"
+      ]
+    },
+    "audit": {
+      "count": 22,
+      "sha256": "67236512ba26e3d479381d20c9dab5e38101ed863877dc7c759c201a69058e03",
+      "families": [
+        "abstraction",
+        "constraints",
+        "evidence",
+        "graphs",
+        "programs",
+        "rules",
+        "tables",
+        "tools",
+        "uncertainty"
+      ]
+    }
+  },
+  "docs": 4,
+  "split_rule": "separazione strutturale: per ogni famiglia gli split usano strutture diverse (lunghezza catene, tipo di vincoli, costrutti, topologie, insiemi di documenti, operatori), non rinomina di costanti",
+  "conditions": {
+    "A": "tutti i dati nel prompt",
+    "B": "documenti pertinenti inclusi nel prompt",
+    "C": "recupero richiesto (document store docs.jsonl)"
+  },
+  "docs_sha256": "b8b0aec2be9c7c9bbf560cbc0b9c1739251dc2022e08e4b8f417b096a03515e1"
+}

@@ -96,7 +96,7 @@ def load_config(filename, tags=None, repo=None, metadata_only=False):
     local = raw['mode'] == 'local'
     common = {'mode', 'model', 'tags', 'quantization', 'build', 'corpus', 'architecture_profile'}
     extra = {'out', 'llama_dir', 'bin_dir'} if local else {
-        'output_repo', 'flavor', 'timeout', 'requirements', 'allow_public_output'}
+        'output_repo', 'flavor', 'timeout', 'requirements', 'allow_public_output', 'experiment', 'pairlab'}
     if unknown := set(raw) - common - extra:
         raise ValueError(f'Chiavi di configurazione sconosciute: {sorted(unknown)}')
     names = raw.get('tags') if tags is None else tags
@@ -168,6 +168,14 @@ def load_config(filename, tags=None, repo=None, metadata_only=False):
             raise ValueError('Sorgente e repository di destinazione devono essere distinti.')
         cfg.update(flavor=raw.get('flavor', 'l4x1'), timeout=raw.get('timeout', '90m'))
         cfg['allow_public_output'] = bool(raw.get('allow_public_output', False))
+        if raw.get('experiment') is not None:
+            if raw['experiment'] != 'pairlab':
+                raise ValueError("experiment deve essere 'pairlab'.")
+            p = raw.get('pairlab', {})
+            if not isinstance(p, dict) or set(p) - {'layer', 'eval_tokens', 'seed', 'min_co_tokens'}:
+                raise ValueError('Parametri pairlab sconosciuti: layer, eval_tokens, seed, min_co_tokens.')
+            cfg['experiment'] = 'pairlab'
+            cfg['pairlab'] = p
         requirements = raw.get('requirements', 'requirements.txt')
         if requirements not in JOB_REQUIREMENTS:
             raise ValueError('requirements deve essere uno tra: ' + ', '.join(JOB_REQUIREMENTS))
