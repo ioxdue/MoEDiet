@@ -133,7 +133,7 @@ class TestGGUFPrune(unittest.TestCase):
             result = prune.main(['inspect', '--model', str(self.first), '--budgets', '6', '3', '2'])
         self.assertEqual(json.loads(output.getvalue()), result)
         self.assertFalse(result['source_hashes_verified'])
-        self.assertEqual(set(result['expert_tensor_types']), prune.EXPERT_TYPES)
+        self.assertEqual(set(result['expert_tensor_types']), {'Q5_0', 'IQ3_XXS', 'IQ4_XS', 'IQ4_NL', 'Q2_0', 'IQ2_S'})
         sizes = result['bytes_by_component']
         self.assertEqual(sum(sizes.values()), result['file_bytes'])
         self.assertEqual(result['estimates'][1]['saved_payload_bytes'], (sizes['experts'] + sizes['routers']) // 2)
@@ -713,6 +713,74 @@ class TestGGUFPrune(unittest.TestCase):
                 prune.read_remote_shard(
                     local_shard.path.name, 0, HeaderOnlySource(data), 1 << 20,
                 )
+
+    def test_q4_0_q4_1_and_mtp_nextn_block_coherent_pruning(self):
+        src_dir = self.root / 'q4_mtp_src'
+        src_dir.mkdir()
+        writer = gguf.GGUFWriter(src_dir / 'model.gguf', 'qwen4exp')
+        writer.add_block_count(3)
+        writer.add_uint32('qwen4exp.nextn_predict_layers', 1)
+        writer.add_expert_count(6)
+        writer.add_expert_used_count(2)
+        writer.add_embedding_length(64)
+        writer.add_expert_feed_forward_length(128)
+        raw = {}
+
+        def add(name, data, kind=None):
+            raw[name] = data.tobytes()
+            writer.add_tensor(name, data, raw_dtype=kind)
+
+        for layer in range(3):
+            for axis in ('gate', 'up', 'down'):
+                kind = gguf.GGMLQuantizationType.Q4_1 if (layer == 0 and axis == 'down') else gguf.GGMLQuantizationType.Q4_0
+                block, size = gguf.GGML_QUANT_SIZES[kind]
+                rows, cols = (64, 128) if axis == 'down' else (128, 64)
+                data = np.empty((6, rows, cols // block * size), dtype=np.uint8)
+                for expert in range(6):
+                    data[expert].fill(10 + layer * 30 + (1 if axis == 'up' else 2 if axis == 'down' else 0) * 6 + expert)
+                add(f'blk.{layer}.ffn_{axis}_exps.weight', data, kind)
+            add(f'blk.{layer}.ffn_gate_inp.weight', np.arange(6 * 64, dtype=np.float32).reshape(6, 64) + layer * 1000)
+        add('blk.2.nextn.eh_proj.weight', np.full((64, 128 // 32 * 18), 77, dtype=np.uint8), gguf.GGMLQuantizationType.Q4_0)
+        add('blk.2.nextn.enorm.weight', np.ones((64,), dtype=np.float32))
+        add('token_embd.weight', np.ones((8, 64), dtype=np.float32))
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+
+        inv = prune.Inventory(src_dir / 'model.gguf')
+        summary = inv.summary([6, 4])
+        self.assertEqual(summary['layers'], 3)
+        self.assertEqual(summary['trunk_layers'], 2)
+        self.assertEqual(summary['nextn_predict_layers'], 1)
+        self.assertEqual(summary['mtp_block_indices'], [2])
+        self.assertEqual(summary['expert_tensor_types'], {'Q4_1': 1, 'Q4_0': 8})
+
+        manifest = prune.identity_selection(inv, inv.files(hashed=True))
+        manifest['provenance'] = {'method': 'llama_cpp_router_profile', 'trace_sha256': 'a' * 64}
+        manifest['layers'][0]['expert_ids'] = [0, 2, 3, 5]
+        manifest['layers'][1]['expert_ids'] = [1, 2, 4, 5]
+        manifest['layers'][2]['expert_ids'] = [0, 1, 3, 4]
+        out = self.root / 'q4_mtp_out'
+        report = prune.compact(src_dir / 'model.gguf', manifest, out)
+        new, payloads = self.read_payloads(out / report['entrypoint'])
+        self.assertEqual(new.experts, 4)
+        self.assertEqual(new.layers, 3)
+        self.assertEqual(new.nextn_layers, 1)
+        for name, old in raw.items():
+            tensor = inv.tensors[name]
+            if tensor.layer is None:
+                self.assertEqual(payloads[name], old, name)
+            else:
+                stride = len(old) // 6
+                expected = b''.join(old[i * stride:(i + 1) * stride] for i in manifest['layers'][tensor.layer]['expert_ids'])
+                self.assertEqual(payloads[name], expected, name)
+                self.assertEqual(new.tensors[name].kind, tensor.kind)
+
+        bad = copy.deepcopy(manifest)
+        bad['provenance'] = {'method': 'llama_cpp_router_profile'}
+        with self.assertRaises(ValueError):
+            prune.compact(src_dir / 'model.gguf', bad, self.root / 'q4_mtp_bad')
 
 
 if __name__ == '__main__':

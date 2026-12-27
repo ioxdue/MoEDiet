@@ -34,7 +34,7 @@ GGUF_MAX_STRING_LENGTH = 1 << 30
 GGUF_U64_MAX = (1 << 64) - 1
 GIB = 1 << 30
 SPLIT_KEYS = {'split.no', 'split.count', 'split.tensors.count'}
-EXPERT_TYPES = {'Q5_0', 'IQ3_XXS', 'IQ4_XS', 'IQ4_NL', 'Q2_0', 'IQ2_S'}
+EXPERT_TYPES = {'Q4_0', 'Q4_1', 'Q5_0', 'IQ3_XXS', 'IQ4_XS', 'IQ4_NL', 'Q2_0', 'IQ2_S'}
 EXPERT_RE = re.compile(r'blk\.(\d+)\.ffn_(gate|up|down)_exps\.weight\Z')
 ROUTER_RE = re.compile(r'blk\.(\d+)\.ffn_gate_inp\.weight\Z')
 SHARD_RE = re.compile(r'(.+)-(\d{5})-of-(\d{5})\.gguf\Z')
@@ -598,6 +598,14 @@ class Inventory:
         if self.value('general.architecture') != ARCH:
             raise ValueError(f'Architettura GGUF richiesta: {ARCH}.')
         self.layers = metadata_int(self.metadata, f'{ARCH}.block_count')
+        nextn_field = self.metadata.get(f'{ARCH}.nextn_predict_layers')
+        if nextn_field is None:
+            self.nextn_layers = 0
+        else:
+            if type(nextn_field.value) is not int or nextn_field.value < 0 or nextn_field.value >= self.layers:
+                raise ValueError(f'Metadato non valido: {ARCH}.nextn_predict_layers')
+            self.nextn_layers = nextn_field.value
+        self.trunk_layers = self.layers - self.nextn_layers
         self.experts = metadata_int(self.metadata, f'{ARCH}.expert_count')
         self.top_k = metadata_int(self.metadata, f'{ARCH}.expert_used_count')
         hidden = metadata_int(self.metadata, f'{ARCH}.embedding_length')
@@ -665,7 +673,11 @@ class Inventory:
                               'saved_payload_bytes': saved,
                               'weights_excluding_ple_bytes': sum(t.nbytes for t in self.tensors.values()
                                                                if t.category != 'ple') - saved})
-        return {'architecture': ARCH, 'layers': self.layers, 'experts_per_layer': self.experts,
+        return {'architecture': ARCH, 'layers': self.layers,
+                'trunk_layers': self.trunk_layers,
+                'nextn_predict_layers': self.nextn_layers,
+                'mtp_block_indices': list(range(self.trunk_layers, self.layers)),
+                'experts_per_layer': self.experts,
                 'top_k': self.top_k, 'tensor_count': len(self.tensors), 'file_bytes': total,
                 'file_gib': total / GIB, 'bytes_by_component': dict(sizes),
                 'expert_tensor_types': dict(types), 'estimates': estimates,
@@ -821,12 +833,13 @@ def validate_selection(inventory, manifest):
                 raise ValueError('Identità shard/hash del manifesto non valida.')
     provenance = manifest['provenance']
     if (not isinstance(provenance, dict) or set(provenance) - {'method', 'description', 'trace_sha256'} or
-            provenance.get('method') not in ('identity', 'manual', 'routing_trace')):
+            provenance.get('method') not in ('identity', 'manual', 'routing_trace', 'llama_cpp_router_profile')):
         raise ValueError('Provenienza selezione non valida.')
     if 'description' in provenance and not isinstance(provenance['description'], str):
         raise ValueError('La descrizione della selezione deve essere testuale.')
-    if provenance['method'] == 'routing_trace' and not re.fullmatch(r'[0-9a-f]{64}', str(provenance.get('trace_sha256', ''))):
-        raise ValueError('Una selezione routing_trace richiede lo SHA-256 della traccia.')
+    if (provenance['method'] in ('routing_trace', 'llama_cpp_router_profile') and
+            not re.fullmatch(r'[0-9a-f]{64}', str(provenance.get('trace_sha256', '')))):
+        raise ValueError(f"Una selezione {provenance['method']} richiede lo SHA-256 della traccia.")
     layers = manifest['layers']
     if not isinstance(layers, list) or len(layers) != inventory.layers:
         raise ValueError('Occorre una selezione per ogni layer.')
