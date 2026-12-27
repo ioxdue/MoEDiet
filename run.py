@@ -13,6 +13,7 @@ from gguf_export import QTYPES, export_run
 from probes import clean_tags, make_probes
 from architecture import check_export, load_profile
 from preflight import JOB_REQUIREMENTS
+from snapdragon import validate_device_and_split
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODEL = 'allenai/OLMoE-1B-7B-0125-Instruct'
@@ -65,14 +66,20 @@ def normalize_v2(raw):
         if key in validation:
             put(key, validation[key])
     export = raw.pop('export', {'format': 'hf'})
-    if (not isinstance(export, dict) or set(export) - {'format', 'quantization'}
+    if (not isinstance(export, dict)
+            or set(export) - {'format', 'quantization', 'device', 'tensor_split', 'bench'}
             or export.get('format') not in ('hf', 'gguf') or 'quantization' in raw):
         raise ValueError('Export v2: scegliere format hf oppure gguf, senza quantization al livello principale.')
-    if export['format'] == 'hf' and 'quantization' in export:
-        raise ValueError('La quantizzazione si specifica solo con export.format=gguf.')
+    if export['format'] == 'hf' and set(export) - {'format'}:
+        raise ValueError('Le opzioni GGUF si specificano solo con export.format=gguf.')
     raw['quantization'] = export.get('quantization', 'Q4_K_M') if export['format'] == 'gguf' else None
     if export['format'] == 'gguf' and raw['quantization'] not in QTYPES:
         raise ValueError('Quantizzazione GGUF non supportata.')
+    for key, dest in (('device', 'gguf_device'), ('tensor_split', 'tensor_split'), ('bench', 'bench')):
+        if key in export:
+            if dest in raw:
+                raise ValueError(f'Parametro duplicato: {dest}.')
+            raw[dest] = export[key]
     raw['build'] = build
     return raw
 
@@ -95,7 +102,7 @@ def load_config(filename, tags=None, repo=None, metadata_only=False):
         raise ValueError('Il profilo JSON richiede mode uguale a local o hf.')
     local = raw['mode'] == 'local'
     common = {'mode', 'model', 'tags', 'quantization', 'build', 'corpus', 'architecture_profile'}
-    extra = {'out', 'llama_dir', 'bin_dir'} if local else {
+    extra = {'out', 'llama_dir', 'bin_dir', 'gguf_device', 'tensor_split', 'bench'} if local else {
         'output_repo', 'flavor', 'timeout', 'requirements', 'allow_public_output', 'experiment', 'pairlab'}
     if unknown := set(raw) - common - extra:
         raise ValueError(f'Chiavi di configurazione sconosciute: {sorted(unknown)}')
@@ -152,11 +159,36 @@ def load_config(filename, tags=None, repo=None, metadata_only=False):
                          or '\\' in cfg['model'])
         if local_model.is_dir() or explicit_path:
             cfg['model'] = str(local_model)
-        for key in ('llama_dir', 'bin_dir'):
-            if raw.get(key):
-                cfg[key] = path_from(filename.parent, raw[key])
-        if cfg.get('bin_dir') and not cfg.get('llama_dir'):
-            raise ValueError('bin_dir richiede llama_dir.')
+        if raw.get('llama_dir'):
+            cfg['llama_dir'] = path_from(filename.parent, raw['llama_dir'])
+        if raw.get('bin_dir') is not None:
+            raw_bin = str(raw['bin_dir']).strip()
+            if raw_bin.lower() == 'auto':
+                cfg['bin_dir'] = 'auto'
+            elif raw_bin:
+                cfg['bin_dir'] = path_from(filename.parent, raw_bin)
+        if any(k in raw for k in ('gguf_device', 'tensor_split', 'bench')):
+            if cfg['quantization'] is None:
+                raise ValueError('gguf_device, tensor_split e bench richiedono quantization/export.format=gguf.')
+            gguf_device = raw.get('gguf_device', 'auto')
+            if not isinstance(gguf_device, str) or not gguf_device.strip():
+                raise ValueError('gguf_device deve essere una stringa non vuota.')
+            gguf_device = gguf_device.strip()
+            tensor_split = raw.get('tensor_split')
+            if gguf_device.lower() in ('cpu', 'none'):
+                if tensor_split is not None and str(tensor_split).strip():
+                    raise ValueError('tensor_split richiede un profilo multi-device.')
+            elif gguf_device.lower() not in ('auto', 'snapdragon', 'hexagon'):
+                gguf_device, tensor_split = validate_device_and_split(gguf_device, tensor_split)
+            elif tensor_split is not None and str(tensor_split).strip():
+                validate_device_and_split('HTP0,GPUOpenCL', tensor_split)
+            bench_flag = raw.get('bench', False)
+            if type(bench_flag) is not bool:
+                raise ValueError('bench deve essere un booleano.')
+            cfg['gguf_device'] = gguf_device
+            if tensor_split is not None and str(tensor_split).strip():
+                cfg['tensor_split'] = str(tensor_split).strip()
+            cfg['bench'] = bench_flag
     else:
         from huggingface_hub.utils import validate_repo_id
         cfg['output_repo'] = repo or raw.get('output_repo')
@@ -207,7 +239,15 @@ def execute(cfg, out, publish=None):
     if publish:
         publish(out, '')  # Keep the audited result even if the subsequent conversion fails.
     if cfg['quantization']:
-        folder = export_run(out, cfg['quantization'], cfg.get('llama_dir'), cfg.get('bin_dir'))
+        folder = export_run(
+            out,
+            cfg['quantization'],
+            cfg.get('llama_dir'),
+            cfg.get('bin_dir'),
+            gguf_device=cfg.get('gguf_device', 'auto'),
+            tensor_split=cfg.get('tensor_split'),
+            bench=bool(cfg.get('bench', False)),
+        )
         if folder and publish:
             publish(folder, folder.relative_to(out).as_posix())
 

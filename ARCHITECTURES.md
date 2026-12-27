@@ -69,7 +69,11 @@ I profili v1 esistenti restano validi. Nel v2:
 - `validation` contiene `max_kl` e `eval_tokens`; `build` conserva `lambda`,
   `device` e `dtype`. Parametri duplicati vengono rifiutati.
 - `export.format="hf"` salva il checkpoint senza conversione. `gguf` richiede
-  un esportatore disponibile e una quantizzazione Q4 supportata.
+  un esportatore disponibile e una quantizzazione Q4 supportata (`Q4_K_M` o `Q4_0`);
+  in `mode="local"` accetta opzionalmente `export.device` (`auto`, `cpu`, `snapdragon`,
+  `HTP0`, `GPUOpenCL`, `HTP0,GPUOpenCL`), `export.tensor_split` e `export.bench`,
+  oltre a `bin_dir: "auto"` (rileva `%USERPROFILE%\llama-cpp\llama-bin-win-cpu-arm64`
+  di Snapdragon-X2E94100 senza richiedere `llama_dir`).
 
 Le frazioni si riferiscono agli esperti instradati, non ai parametri totali.
 Il 75% diventa 48 su 64 o 384 su 512, senza implicare lo stesso impatto sulla qualita.

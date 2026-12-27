@@ -308,7 +308,11 @@ def main(argv=None):
     builder.add_argument('--mask-only', action='store_true')
     builder.add_argument('--gguf', choices=['Q4_K_M', 'Q4_0'], help='Esporta anche il checkpoint in GGUF Q4')
     builder.add_argument('--llama-dir', type=Path, help='Checkout llama.cpp per --gguf')
-    builder.add_argument('--bin-dir', type=Path, help='Directory degli eseguibili della stessa build')
+    builder.add_argument('--bin-dir', type=str, help='Directory binari llama.cpp per --gguf (o "auto" per Snapdragon)')
+    builder.add_argument('--gguf-device', default='auto',
+                         help='Backend/device GGUF: auto, cpu, snapdragon, HTP0, GPUOpenCL, HTP0,GPUOpenCL')
+    builder.add_argument('--tensor-split', help='Pesi tensor-split multi-device per --gguf (es. 80,20 o 50,50)')
+    builder.add_argument('--gguf-bench', action='store_true', help='Esegue llama-bench sul GGUF esportato')
     gen = subs.add_parser('generate', help='Inferenza greedy con maschera o checkpoint HF')
     sources = gen.add_mutually_exclusive_group(required=True)
     sources.add_argument('--model', help='Checkpoint HF completo o compatto')
@@ -333,14 +337,13 @@ def main(argv=None):
         args.corpus = Path(os.path.expandvars(str(args.corpus))).expanduser()
     if args.llama_dir:
         args.llama_dir = Path(os.path.expandvars(str(args.llama_dir))).expanduser()
-    if args.bin_dir:
+    if args.bin_dir and str(args.bin_dir).strip().lower() != 'auto':
         args.bin_dir = Path(os.path.expandvars(str(args.bin_dir))).expanduser()
     if args.mask_only and args.gguf:
         raise ValueError('--gguf richiede il checkpoint fisico: non si combina con --mask-only.')
-    if (args.llama_dir or args.bin_dir) and not args.gguf:
-        raise ValueError('--llama-dir e --bin-dir richiedono --gguf.')
-    if args.bin_dir and not args.llama_dir:
-        raise ValueError('--bin-dir richiede --llama-dir.')
+    if (args.llama_dir or args.bin_dir or args.tensor_split or args.gguf_bench
+            or args.gguf_device != 'auto') and not args.gguf:
+        raise ValueError('--llama-dir, --bin-dir e le opzioni GGUF Snapdragon richiedono --gguf.')
     out = Path(os.path.expandvars(str(args.out))).expanduser().resolve()
     if out.exists():
         raise ValueError(f'La destinazione esiste già: {out}. Scegliere una nuova directory.')
@@ -353,7 +356,8 @@ def main(argv=None):
     print(f"{report['status']} | {report['retained_per_layer']}/{report['routing']['experts_per_layer']} esperti/strato | {out}")
     if args.gguf:
         from gguf_export import export_run
-        export_run(out, args.gguf, args.llama_dir, args.bin_dir)
+        export_run(out, args.gguf, args.llama_dir, args.bin_dir,
+                   gguf_device=args.gguf_device, tensor_split=args.tensor_split, bench=args.gguf_bench)
 
 
 if __name__ == '__main__':

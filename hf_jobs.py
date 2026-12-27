@@ -15,9 +15,8 @@ from preflight import check_metadata
 HERE = Path(__file__).resolve().parent
 IMAGE = 'pytorch/pytorch:2.8.0-cuda12.8-cudnn9-devel@sha256:a7103283ea7113e10ae5d014bd2342acebda0bc53164b2f7b1dd6eb7a766bdb6'
 SOURCES = ('moediet.py', 'probes.py', 'routing.py', 'fidelity.py', 'gguf_export.py', 'llama_tools.py',
-           'run.py', 'hf_jobs.py', 'pairlab.py', 'requirements.txt', 'requirements-q4.txt',
-           'requirements-qwen3next.txt',
-           'architecture.py', 'adapters.py',
+           'post_quant.py', 'snapdragon.py', 'run.py', 'hf_jobs.py', 'pairlab.py', 'requirements.txt',
+           'requirements-q4.txt', 'requirements-qwen3next.txt', 'architecture.py', 'adapters.py',
            'preflight.py', *(f'architectures/{name}.json' for name in BUILTINS))
 # No model, token, local commands, or user-supplied values are interpolated into this program.
 BOOTSTRAP = '''

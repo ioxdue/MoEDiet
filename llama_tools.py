@@ -1,15 +1,17 @@
-"""Pinned CPU tools for GGUF conversion and validation, also on Windows ARM64."""
+"""Pinned llama.cpp tools for GGUF conversion and validation, with Snapdragon-X2E94100 support."""
 
+from dataclasses import dataclass
 import hashlib
 import os
+from pathlib import Path
 import platform
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import urllib.request
-from dataclasses import dataclass
-from pathlib import Path
+
+from snapdragon import default_bin_dir, is_hexagon_runtime_dir, read_runtime_info
 
 COMMIT = 'd81aef19941e145d04f88fb180ea89a67d052ab5'  # llama.cpp b11185 (Qwen3-Next converter support)
 ARCHIVE_SHA256 = '837bc921584df017fc512f45980a52692d6fa56f0541d0e5ee898148cb4dd076'
@@ -31,40 +33,58 @@ class Tools:
     cli: Path
     server: Path
     revision: str
+    bench: Path | None = None
+    is_snapdragon: bool = False
+    runtime_info: dict | None = None
 
 
-def installed(source, binary_dir=None, revision='user-supplied'):
-    source = Path(os.path.expandvars(str(source))).expanduser().resolve()
-    if not (source / 'convert_hf_to_gguf.py').is_file() or not (source / 'gguf-py' / 'gguf').is_dir():
-        raise ValueError(f'Checkout llama.cpp incompleto: {source}')
-    dirs = [Path(os.path.expandvars(str(binary_dir))).expanduser().resolve()] if binary_dir else [
-        source / 'build/bin/Release', source / 'build/bin', source / 'bin']
-    suffix = '.exe' if os.name == 'nt' else ''
-    for directory in dirs:
-        bins = [directory / (name + suffix) for name in TARGETS]
-        if all(file.is_file() for file in bins):
-            return Tools(source, *bins, revision)
-    raise ValueError('Servono llama-quantize e llama-cli della stessa build. Verificare bin_dir.')
-
-
-def get_tools(source=None, binary_dir=None):
-    if source:
-        return installed(source, binary_dir)
-    if binary_dir:
-        raise ValueError('bin_dir richiede llama_dir.')
+def _tools_cache_root():
     tools_cache = os.environ.get('MOEDIET_TOOLS_CACHE')
     if tools_cache:
         root = Path(os.path.expandvars(str(tools_cache))).expanduser().resolve()
     else:
         root = (Path.home() / '.cache' / 'moediet').resolve()
     root.mkdir(parents=True, exist_ok=True)
-    target = root / f'llama-{COMMIT[:12]}-{platform.system()}-{platform.machine()}'
-    if target.exists():
-        return installed(target, revision=COMMIT)
-    if not shutil.which('cmake'):
-        raise ValueError('Installare CMake e un compilatore C++, oppure configurare llama_dir e bin_dir.')
-    print('Preparazione una tantum degli strumenti llama.cpp b6500...', flush=True)
-    with tempfile.TemporaryDirectory(prefix='.tools-', dir=root) as tmp:
+    return root
+
+
+def _resolve_binary_dir(source, binary_dir=None):
+    suffix = '.exe' if os.name == 'nt' else ''
+    if binary_dir is not None:
+        dirs = [Path(os.path.expandvars(str(binary_dir))).expanduser().resolve()]
+    else:
+        dirs = [source / 'build/bin/Release', source / 'build/bin', source / 'bin']
+    for directory in dirs:
+        bins = [directory / (name + suffix) for name in TARGETS]
+        if all(file.is_file() for file in bins):
+            bench = directory / ('llama-bench' + suffix)
+            return directory, bins, (bench if bench.is_file() else None)
+    raise ValueError('Servono llama-quantize, llama-cli e llama-server della stessa build. Verificare bin_dir.')
+
+
+def installed(source, binary_dir=None, revision='user-supplied'):
+    source = Path(os.path.expandvars(str(source))).expanduser().resolve()
+    if not (source / 'convert_hf_to_gguf.py').is_file() or not (source / 'gguf-py' / 'gguf').is_dir():
+        raise ValueError(f'Checkout llama.cpp incompleto: {source}')
+    directory, bins, bench = _resolve_binary_dir(source, binary_dir)
+    snapdragon_dir = is_hexagon_runtime_dir(directory)
+    info = read_runtime_info(directory) if snapdragon_dir else None
+    effective_rev = revision
+    if info and info.get('manifest') and info['manifest'].get('genie_x_commit'):
+        effective_rev = f"{revision} (runtime:{info['manifest']['genie_x_commit']})"
+    return Tools(
+        source,
+        *bins,
+        effective_rev,
+        bench=bench,
+        is_snapdragon=snapdragon_dir,
+        runtime_info=info,
+    )
+
+
+def _download_verified_source(target):
+    print(f'Preparazione una tantum sorgenti llama.cpp ({COMMIT[:12]})...', flush=True)
+    with tempfile.TemporaryDirectory(prefix='.tools-', dir=target.parent) as tmp:
         work = Path(tmp)
         archive = work / 'llama.tar.gz'
         url = f'https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{COMMIT}'
@@ -74,7 +94,66 @@ def get_tools(source=None, binary_dir=None):
             raise ValueError('SHA-256 inatteso per i sorgenti llama.cpp.')
         with tarfile.open(archive) as tar:
             tar.extractall(work, filter='data')
-        src, build = work / ('llama.cpp-' + COMMIT), work / 'build'
+        src = work / ('llama.cpp-' + COMMIT)
+        if not (src / 'convert_hf_to_gguf.py').is_file() or not (src / 'gguf-py' / 'gguf').is_dir():
+            raise ValueError('Archivio sorgenti llama.cpp incompleto.')
+        try:
+            src.rename(target)
+        except OSError:
+            if not target.is_dir():
+                raise
+    return target
+
+
+def ensure_source(source=None):
+    """Return a verified llama.cpp source checkout containing convert_hf_to_gguf.py and gguf-py."""
+    if source is not None:
+        resolved = Path(os.path.expandvars(str(source))).expanduser().resolve()
+        if not (resolved / 'convert_hf_to_gguf.py').is_file() or not (resolved / 'gguf-py' / 'gguf').is_dir():
+            raise ValueError(f'Checkout llama.cpp incompleto: {resolved}')
+        return resolved, 'user-supplied'
+    root = _tools_cache_root()
+    full_target = root / f'llama-{COMMIT[:12]}-{platform.system()}-{platform.machine()}'
+    if (full_target / 'convert_hf_to_gguf.py').is_file() and (full_target / 'gguf-py' / 'gguf').is_dir():
+        return full_target, COMMIT
+    src_target = root / f'llama-src-{COMMIT[:12]}'
+    if not (src_target / 'convert_hf_to_gguf.py').is_file() or not (src_target / 'gguf-py' / 'gguf').is_dir():
+        _download_verified_source(src_target)
+    return src_target, COMMIT
+
+
+def get_tools(source=None, binary_dir=None, snapdragon='auto'):
+    resolved_bin = binary_dir
+    if isinstance(resolved_bin, (str, Path)) and str(resolved_bin).strip().lower() == 'auto':
+        resolved_bin = default_bin_dir()
+        if resolved_bin is None:
+            raise ValueError('bin_dir="auto" richiesto ma runtime Snapdragon non trovato.')
+    elif resolved_bin is None and source is None and snapdragon in ('auto', 'prefer', True):
+        resolved_bin = default_bin_dir()
+
+    if resolved_bin is not None:
+        # Validate prebuilt binaries before downloading converter sources.
+        bin_path = Path(os.path.expandvars(str(resolved_bin))).expanduser().resolve()
+        suffix = '.exe' if os.name == 'nt' else ''
+        if not all((bin_path / (name + suffix)).is_file() for name in TARGETS):
+            raise ValueError('Servono llama-quantize, llama-cli e llama-server della stessa build. Verificare bin_dir.')
+        src_path, revision = ensure_source(source)
+        return installed(src_path, bin_path, revision=revision)
+
+    if source:
+        return installed(source, None)
+
+    root = _tools_cache_root()
+    target = root / f'llama-{COMMIT[:12]}-{platform.system()}-{platform.machine()}'
+    if target.exists():
+        return installed(target, revision=COMMIT)
+    if not shutil.which('cmake'):
+        raise ValueError('Installare CMake e un compilatore C++, oppure configurare llama_dir e bin_dir.')
+    print(f'Preparazione una tantum degli strumenti llama.cpp ({COMMIT[:12]})...', flush=True)
+    with tempfile.TemporaryDirectory(prefix='.tools-', dir=root) as tmp:
+        work = Path(tmp)
+        src = _download_verified_source(work / 'src')
+        build = work / 'build'
         flags = ['-DCMAKE_BUILD_TYPE=Release', '-DGGML_NATIVE=OFF', '-DGGML_CUDA=OFF', '-DLLAMA_CURL=OFF',
                  '-DLLAMA_BUILD_TESTS=OFF', '-DLLAMA_BUILD_EXAMPLES=OFF', '-DLLAMA_BUILD_SERVER=ON',
                  '-DBUILD_SHARED_LIBS=OFF']

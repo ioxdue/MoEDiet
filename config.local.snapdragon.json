@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "mode": "local",
+  "model": {
+    "id": "allenai/OLMoE-1B-7B-0125-Instruct",
+    "revision": "b89a7c4bc24fb9e55ce2543c9458ce0ca5c4650e"
+  },
+  "architecture_profile": "architectures/olmoe.json",
+  "tags": ["agents", "tools", "evals"],
+  "corpus": "corpora/agents-v1.json",
+  "out": "runs/dev-snapdragon-q4",
+  "bin_dir": "auto",
+  "pruning": {
+    "keep_fractions": [0.75, 0.875, 0.9375, 0.96875],
+    "preserve_top_k": true,
+    "shared_experts": "preserve"
+  },
+  "validation": {
+    "max_kl": 0.1,
+    "eval_tokens": 8,
+    "require_control": true
+  },
+  "build": {
+    "lambda": 0.0,
+    "device": "cpu",
+    "dtype": "bfloat16"
+  },
+  "export": {
+    "format": "gguf",
+    "quantization": "Q4_0",
+    "device": "auto",
+    "bench": true
+  }
+}

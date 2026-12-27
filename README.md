@@ -71,13 +71,21 @@ python .\gguf_export.py --run .\runs\dev-q4 --qtype Q4_0
 llama-cli.exe -m .\runs\dev-q4\gguf\Q4_0\model-Q4_0.gguf -p "Spiega una closure Python." -n 64
 ```
 
-**Toolchain.** Con `llama_dir` e `bin_dir` a `null`, al primo export il programma scarica
-il sorgente verificato di llama.cpp b6500 (commit `a7a98e0fffed794396b3fbad4dcdbbc184963645`),
-controlla lo SHA-256 e compila `llama-quantize` e `llama-cli` per CPU. Cache:
+**Toolchain.** Con `llama_dir` e `bin_dir` a `null`, su sistemi non Snapdragon al primo export il programma scarica
+il sorgente verificato di llama.cpp b11185 (commit `d81aef19941e145d04f88fb180ea89a67d052ab5`),
+controlla lo SHA-256 e compila `llama-quantize`, `llama-cli` e `llama-server` per CPU. Cache:
 `~/.cache/moediet`, modificabile con `MOEDIET_TOOLS_CACHE`. L'estrazione sicura richiede
-`tarfile.data_filter` (Python 3.12). Per riusare una build esistente imposta `llama_dir`
-(directory con `convert_hf_to_gguf.py` e `gguf-py/`) e `bin_dir` (i due eseguibili della
-stessa revisione); l'export separato accetta `--llama-dir` e `--bin-dir`.
+`tarfile.data_filter` (Python 3.12). Su Windows ARM64 con lo stack
+[Snapdragon-X2E94100](https://github.com/mastroiannim/Snapdragon-X2E94100) installato in
+`%USERPROFILE%\llama-cpp\llama-bin-win-cpu-arm64` (o `HEXAGON_BIN_DIR` / `"bin_dir": "auto"`),
+`bin_dir` viene usato direttamente senza compilazione C++ (scaricando solo i sorgenti Python di
+conversione se `llama_dir` è `null`), imposta `ADSP_LIBRARY_PATH`, `GGML_HEXAGON_OPBATCH=512` e
+`GGML_HEXAGON_VTCM_SIZE=8M`, applica le euristiche hardware `HTP0` / `GPUOpenCL` e salva la telemetria
+di offload in `conversion.json`. Per disabilitare il rilevamento automatico imposta
+`MOEDIET_DISABLE_SNAPDRAGON=1` oppure `--gguf-device cpu`. Per riusare una build esistente imposta `llama_dir`
+(directory con `convert_hf_to_gguf.py` e `gguf-py/`) e opzionalmente `bin_dir`; l'export separato
+accetta `--llama-dir`, `--bin-dir`, `--gguf-device`, `--tensor-split` e `--bench`. Su Snapdragon per
+i modelli MoE ed esecuzioni NPU `HTP0` è preferibile `--qtype Q4_0` (vedi `config.local.snapdragon.json`).
 
 ## Hugging Face Jobs
 
@@ -127,7 +135,7 @@ Q5_0, IQ3_XXS, IQ4_XS, IQ4_NL, Q2_0 e IQ2_S. Layout fusi, routing a gruppi, meta
 vuoti/annidati e GGUF big-endian sono rifiutati.
 
 ```powershell
-$modelGguf = 'D:\modelli\Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf'
+$modelGguf = '<path-al-modello>\Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf'
 .\.venv-gguf\Scripts\python.exe .\gguf_prune.py inspect --model $modelGguf --budgets 256 192 128
 .\.venv-gguf\Scripts\python.exe .\gguf_prune.py inspect --model $modelGguf --identity-selection .\selection.qwen38.json
 .\.venv-gguf\Scripts\python.exe .\gguf_prune.py compact --model $modelGguf --selection .\selection.qwen38.json --out .\runs\qwen38-gguf
