@@ -1,77 +1,42 @@
-# Confronto appaiato locale: originale vs candidati OLMoE
+# Local Paired Comparison: Base vs OLMoE Candidates
 
-Data: 2026-11-07. Costo: **zero** (tutto in locale, CPU Snapdragon, BF16).
-Split: `development` del corpus capabilities-v1.1 (21 problemi, greedy, max 128 token,
-contratto stretto `ANSWER:`). Audit split mai toccata.
+**Date:** 2026-11-07 | **Cost:** `$0` (local Snapdragon CPU, BF16)  
+**Split:** `capabilities-v1.1` `development` (21 problems, greedy, max 128 tokens, strict `ANSWER:` contract; `audit` untouched).
 
-## 1. I quattro modelli a confronto
+## 1. Models Compared
 
-| Modello | Provenienza | Esperti/strato | Natura |
-| --- | --- | --- | --- |
-| `orig` | OLMoE-1B-7B-0125-Instruct @ `b89a7c4b` | 64/64 | baseline già misurata |
-| `mask62` | pipeline MoEDiet locale (`runs/pair-olmoe-b62`) | 62/64 | **candidato accettato** (maschera hook sull'originale) |
-| `b32` | smoke: keep-first-32 arbitrario (`runs/local-smoke`) | 32/64 | contrasto arbitrario medio |
-| `b8` | smoke: keep-first-8 arbitrario (`runs/local-smoke-b8`) | 8/64 | contrasto arbitrario estremo |
+| Model | Source | Experts/layer | Type |
+| --- | --- | ---: | --- |
+| `orig` | `OLMoE-1B-7B-0125-Instruct` @ `b89a7c4b` | 64/64 | baseline |
+| `mask62` | `runs/pair-olmoe-b62` | 62/64 | **accepted candidate** (hook mask over `orig`) |
+| `b32` | `runs/local-smoke` | 32/64 | arbitrary keep-first-32 |
+| `b8` | `runs/local-smoke-b8` | 8/64 | arbitrary keep-first-8 |
 
-## 2. Produzione del candidato con la pipeline esistente
+## 2. Candidate Build (`mask62`)
 
-Comando: `moediet.py build --tags python "c++" devops --budgets 62 --lambda 0 --max-kl 0.10
---eval-tokens 8 --device cpu --out runs/pair-olmoe-b62`.
+```powershell
+python .\moediet.py build --tags python "c++" devops --budgets 62 --lambda 0 --max-kl 0.10 --eval-tokens 8 --device cpu --out runs/pair-olmoe-b62
+```
 
-- **Decisione λ=0 documentata**: con λ=0,5 lo score depriorizza per costruzione gli esperti
-  rilevanti per il controllo (evidenza appaiata HF: controllo 0,346→0,027 cambiando solo λ);
-  con λ=0 il gruppo di controllo resta un gate onesto, non una variabile dello score.
-- Selezione 62/64: KL domini 0,002–0,007, controllo 0,015 → **accettato**.
-- Audit su sonde nuove: KL domini 0,002–0,005, controllo 0,019 → **accettato**.
-- **Checkpoint fisico RIFIUTATO** (`mask_only_checkpoint_audit_failed`): la variante
-  compattata e ricaricata diverge dal percorso mascherato fino a 1,44 nat su singole
-  posizioni (tolleranza 0,125) pur con KL per gruppo ≤ 0,001. Il gate ha impedito la
-  certificazione di un artefatto che in BF16/CPU, su pareggi del top-k del router, non
-  riproduce il percorso mascherato. Il candidato valutato è quindi la **maschera**
-  (pesi originali residenti): è il candidato accettato, non una compressione distribuibile.
+- **`lambda=0` rationale:** `lambda=0.5` penalizes control-relevant experts by construction (paired HF OLMoE jobs dropped control KL `0.346 -> 0.027` changing only `lambda`). At `lambda=0`, `__control__` stays an honest gate.
+- Selection (`62/64`): domain KL `0.002–0.007`, control `0.015` → **passed**.
+- Audit (unseen probes): domain KL `0.002–0.005`, control `0.019` → **passed**.
+- **Physical checkpoint rejected** (`mask_only_checkpoint_audit_failed`): compacted/reloaded BF16/CPU checkpoint diverged up to `1.44` nats on single positions vs tolerance `0.125` (despite group KL `<= 0.001`) due to router top-k ties. Only the **hook mask** was accepted (no parameter/memory savings).
 
-## 3. Risultati appaiati (21 problemi)
+## 3. Paired Results (21 problems)
 
-| Modello | Passati | Format failure | Note |
-| --- | --- | --- | --- |
-| orig | 1/21 | 14 | passa `table_join_dev` |
-| mask62 | 1/21 | 13 | passa **lo stesso** `table_join_dev` |
-| b32 | 0/21 | 21 | collassa anche la conformità al formato |
-| b8 | 0/21 | 21 | idem |
+| Model | Passed | `format_failure` | Notes |
+| --- | ---: | ---: | --- |
+| `orig` | 1/21 | 14 | passes `table_join_dev` |
+| `mask62` | 1/21 | 13 | passes the same `table_join_dev` |
+| `b32` | 0/21 | 21 | format compliance collapses |
+| `b8` | 0/21 | 21 | format compliance collapses |
 
-Confronto orig↔mask62 a livello di problema: **0 movimenti sui passaggi** (stesso problema
-superato), 5/21 completamenti byte-identici, 16 diversi ma con esiti equivalenti
-(movimenti solo interni ai fallimenti: 3 problemi cambiano tipo di fallimento,
-F↔contenuto errato). Coerente con la KL audit di 0,002–0,02 nat/token: a questa
-granularità la variante accettata è **indistinguibile** dall'originale.
+`orig` vs `mask62`: **0 pass/fail flips**, `5/21` byte-identical completions, `16/21` different text with equivalent outcomes (3 internal failure-class shifts between format failure and wrong answer). Matches the `0.002–0.02` nats/token audit KL. Arbitrary `50%` (`b32`) and `87.5%` (`b8`) cuts zero both passes and format compliance (`21/21` format failures).
 
-Confronto con i contrasti arbitrari: rimozione del 50% (b32) o 87,5% (b8) degli esperti
-scelti **senza profilazione** azzera sia i passaggi sia la conformità al contratto
-(21/21 format failure). Il corpus misura quindi in entrambe le direzioni: non rileva
-danno dove la KL dice "fedele", rileva collasso dove il danno è reale.
+## 4. Scope & Next Steps
 
-## 4. Cosa questo esperimento dimostra e cosa no
-
-**Misurato**: (a) la pipeline locale produce un candidato accettato a 62/64 con KL
-bassa; (b) il gate del checkpoint fisico rifiuta onestamente l'artefatto compattato;
-(c) la maschera accettata preserva il profilo di capacità misurato sul corpus
-(0 regressioni sui passaggi, McNemar non informativo per mancanza di movimenti);
-(d) il corpus separa nettamente pruning profilato delicato da pruning arbitrario.
-
-**Non dimostrato**: (a) che mask62 sia una compressione — i pesi restano residenti;
-(b) che il risultato scala a budget più aggressivi o al target 80B; (c) potenza
-statistica: 21 problemi, 1 solo passaggio — il test non può rilevare regressioni piccole;
-(d) che la fisica del checkpoint (pareggi top-k) sia risolvibile senza intervento
-dedicato (es. compattazione consapevole dei pareggi o percorso GGUF con gate D15).
-
-## 5. Blocco invariato e prossimi passi possibili
-
-Il blocco sul modello reale 80B resta il Job pairlab (~10 USD). In locale, senza spesa:
-- estendere il corpus (più problemi per split → potenza statistica);
-- provare budget intermedi profilati (56/48) come maschere, misurando dove il corpus
-  inizia a rilevare regressione — curva dose-risposta gratuita;
-- indagare il fallimento mask↔compact (pareggi top-k) come esperimento a sé.
-
-Report grezzi: `runs/capability-baseline-olmoe.json`, `runs/capability-candidate-mask62.json`,
-`runs/capability-candidate-b32.json`, `runs/capability-candidate-b8.json`,
-`runs/pair-olmoe-b62/report.json`.
+- **Demonstrated:** local pipeline accepts `62/64` at low KL; checkpoint gate honestly blocks tie-induced divergence; `mask62` preserves capability profile while arbitrary cuts collapse it.
+- **Not demonstrated:** actual memory compression (`mask62` keeps all weights), scaling to aggressive cuts or `80B`, statistical power (`N=21`, 1 pass), or tie-aware compaction.
+- **Blocker:** `80B` test requires the paid `pairlab` HF Job (~`$10`). Local zero-cost follow-ups: expand corpus, run dose-response masks (`56/48`), or investigate top-k tie compaction.
+- Raw reports: `runs/capability-baseline-olmoe.json`, `runs/capability-candidate-mask62.json`, `runs/capability-candidate-b32.json`, `runs/capability-candidate-b8.json`, `runs/pair-olmoe-b62/report.json`.

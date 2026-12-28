@@ -1,151 +1,46 @@
-# Corpus capacità v1 + baseline locale OLMoE
+# Capability Corpus v1 + Local OLMoE Baseline
 
-Data: 2026-11-07. Stato: **corpus costruito e auto-verificato; baseline locale misurata;
-audit split intatto; misura sul modello reale 80B bloccata (budget Job HF da autorizzare)**.
+**Date:** 2026-11-07 | **Status:** Corpus built and self-verified; local baseline measured; `audit` split untouched; real 80B HF Job blocked pending spend approval.
 
-## 1. Cosa è stato consegnato
+## 1. Deliverables
 
-- `corpora/capabilities-v1/` — corpus pilota: `generate.py` (deterministico, seed 20261107),
-  `verifiers.py`, split `calibration.jsonl` (12), `development.jsonl` (13), `audit.jsonl` (13),
-  `docs.jsonl` (document store versionato per la condizione C), `manifest.json` (hash SHA-256),
-  `README.md` (tag, famiglie, trappole, regole di split).
-- `capability_eval.py` (radice) — valutatore: stesse condizioni per originale e candidati
-  (A dati nel prompt, B documenti inclusi, C recupero via retriever scaffold deterministico);
-  generazione greedy; successo verificato per PROBLEMA; format failure riportati a parte;
-  nessuna autovalutazione LLM.
-- `runs/capability-baseline-olmoe.json` — baseline completa split development.
+- `corpora/capabilities-v1/`: deterministic `generate.py` (seed `20261107`), `verifiers.py`, splits `calibration.jsonl` / `development.jsonl` / `audit.jsonl`, `docs.jsonl` (condition C store), `manifest.json` (SHA-256), `README.md`.
+- `capability_eval.py`: greedy evaluator with identical conditions (A in-prompt data, B embedded docs, C deterministic scaffold retriever), per-problem pass/fail, and separate `format_failure` accounting (no LLM self-grading).
+- `runs/capability-baseline-olmoe.json` and `runs/capability-baseline-olmoe-calibration.json`.
 
-## 2. Proprietà del corpus (verificate in build)
+## 2. Verified Corpus Properties
 
-- Separazione strutturale degli split: per ogni famiglia gli split usano strutture diverse
-  (lunghezza catene di regole, tipo di vincoli, costrutti dei programmi, topologie dei grafi,
-  insiemi di documenti, operatori, obiettivi di ricerca) — non rinomina di costanti.
-- Il validatore rifiuta prompt duplicati normalizzati anche fra split: durante la build ha
-  bloccato due contaminazioni reali (stesso controesempio e stessa domanda di ricerca in
-  split diversi), corrette rendendo gli artefatti strutturalmente distinti per split.
-- Ogni gold passa il proprio verificatore prima della scrittura (auto-verifica in build).
-- Trappole presenti: informazione irrilevante, premesse insufficienti, conclusioni plausibili
-  ma non giustificate, claim da falsificare con controesempio, evidenza che rovescia la
-  conclusione (errata), fonte autorevole ma non pertinente, domande senza bisogno di strumenti,
-  domande con ricerca necessaria.
-- La risposta del modello è interpretata solo come dato (`ast.literal_eval`/`json.loads`);
-  il codice del modello non viene mai eseguito; i checker girano in sottoprocesso con timeout.
+- Structural split separation across rule chains, constraint types, program bugs, graph topologies, doc sets, operators, and search targets.
+- Cross-split normalized duplicate rejection (blocked two real collisions during build).
+- Every gold answer passes its own verifier at build time.
+- Traps cover distractors, insufficient premises, unjustified conclusions, counterexamples, evidence-flipping errata, irrelevant authoritative sources, no-search queries, and retrieval-required queries.
+- Model outputs are parsed strictly as data (`ast.literal_eval` / `json.loads`); model code is never executed.
 
-## 3. Baseline misurata (OLMoE-1B-7B-0125-Instruct, locale, CPU, BF16)
+## 3. Initial v1 Baseline (`12/13/13`, OLMoE-1B-7B, local CPU BF16, greedy, 128 tok)
 
-Split `development`, 13 problemi, greedy, max 128 token nuovi, report
-`runs/capability-baseline-olmoe.json`:
+`development` split (13 problems): **0/13 passed**, **11/13 `format_failure`** (missing `ANSWER:`), **2/13 valid format, wrong answer**.
 
-| Esito | Conteggio |
-| --- | --- |
-| Passati (contratto stretto) | **0/13** |
-| Format failure (nessuna riga `ANSWER:`) | 11/13 |
-| Formato corretto, contenuto errato | 2/13 |
+Key diagnostics:
+- `prog_out_dev` (late-binding closure): answered `[0, 1, 2]` vs gold `[2, 2, 2]`.
+- `tools_search`: chose to search correctly and retrieved gold doc `R2`, improving answer from hallucinated `"50 l/s"` to correct `940 l/s`, but failed JSON contract (`format_failure`).
+- Evidence map: 3/3 claims mapped correctly inside a fenced JSON block with an extra key (`format_failure`).
+- Graphs: contradictory output (`"length": 2` alongside `"no path"`).
 
-Lettura onesta dei fallimenti (completamenti conservati verbatim nel report):
+## 4. Extended v1.1 Baseline (`21/21/22`, same runtime settings)
 
-- **Trappola closure late-binding** (`prog_out_dev`): risposto `[0, 1, 2]`, gold `[2, 2, 2]` —
-  errore semantico classico, formato corretto.
-- **Tools/search** (`tools_search`): decisione di cercare **corretta**, query sensata,
-  documento gold R2 recuperato dallo scaffold; prima bozza senza fonte aveva inventato
-  "50 l/s" con fonte falsa; dopo il recupero ha risposto 940 l/s — valore giusto, formato
-  non conforme (manca il JSON richiesto). Il recupero ha migliorato la risposta: segnale
-  che la condizione C misura qualcosa di diverso da A/B.
-- **Evidence map**: mappatura claim→fonte semanticamente corretta su 3/3 claim ma dentro un
-  blocco ```json con chiave spuria → format failure.
-- **Grafi**: risposte incoerenti ("length": 2 insieme a "no path").
-- Nessuna calibrazione per eloquenza: la conformità al contratto è parte della misura ed è
-  riportata distintamente; il protocollo è identico per originale e candidati.
+Extended on `2026-11-07` with the `tables` family (`TOTAL` trap row, join, conditional aggregation), set-closure rule queries (`set_exact`), near-miss constraint checks, verified bug-line fixes, graph reachability, evidence-flipping errata (`dev: 305 vs 312`, `audit: 1.0 vs 0.4`), two-step composition, contradictory premises, and explicit computation tasks. Deterministic SHA-256 hashes verified on re-run; `audit` split untouched.
 
-Confronto appaiato possibile: ID problema stabili, stesse condizioni → ogni candidato può
-essere confrontato problema-per-problema con questa baseline (McNemar quando N lo consente;
-con N=13 per split il potere è basso: serve lo stesso corpus su più famiglie o pool di split).
+| Split | Passed | `format_failure` | Artifact |
+| --- | ---: | ---: | --- |
+| `development` (21) | **1/21** | 14 | `runs/capability-baseline-olmoe.json` |
+| `calibration` (21) | **0/21** | 12 | `runs/capability-baseline-olmoe-calibration.json` |
 
-## 4. Limiti dichiarati
+Only full pass: `table_join_dev` (`40 == gold`). Confirmed traps: `csp_check` (accepted near-miss violation on both splits), `prog_out_dev` (`[0,1,2]` vs `[2,2,2]`), `evidence_point_dev` (`307` vs `305`), `tools_search` (retrieved gold values `940` / `1850`, failed JSON format), `table_sum_cal` (`92` vs `152`, `TOTAL` row trap), and partial `rules` set answers.
 
-- La baseline è sul **modello piccolo** disponibile in locale, NON sul target
-  Qwen3-Next-80B. Non dice nulla sulla comprimibilità dell'80B né sulle sue capacità.
-- Il retriever della condizione C è uno **scaffold deterministico** a sovrapposizione di
-  token sullo store versionato; la rete reale (query, URL, data, contenuto) è una fase
-  successiva con protocollo delle fonti identico per originale e candidato.
-- N=13 per split: utile a validare la misura e a diagnosi qualitative; insufficiente per
-  confronti statistici stretti. L'audit split non è stata toccata.
-- Nessuna fixture sintetica è spacciata per risultato sul modello reale: le misure di
-  pairlab su fixture Qwen3Next casuale attestano solo la meccanica (report PAIR-EXPERIMENT-1).
+## 5. Limitations & Blockers
 
-## 5. Stato della misura (richiamo da PAIR-EXPERIMENT-1, riverificato oggi)
-
-- Dati grezzi dei Job confermati: 500/512 → KL domini 0,012–0,021 nat/token, controllo 1,38;
-  Job identità B=512 senza alcuna misura di floor; effetto λ confermato su confronto
-  appaiato OLMoE (controllo 0,346→0,027 cambiando solo λ).
-- Suite: `test_pairlab` 11/11, `test_moediet`+`test_architectures` 17/17.
-- Il percorso di misura corretto (C1 floor di replay, C2 identità con hook installati,
-  C3 maschera nulla, C4 coerenza cache) è implementato in `pairlab.py` e pronto per il Job.
-
-## 6. Blocco e decisione richiesta
-
-**Blocco preciso**: la misura dell'esperimento coppia sul modello reale richiede un Job HF
-a pagamento (`config.hf.qwen3next.pairlab.json`, flavor `rtx-pro-6000x2`, timeout 3 h,
-stima ~10 USD di credito). L'80B BF16 non è caricabile su questa workstation (47,6 GiB,
-nessuna CUDA) e non esiste alternativa locale fedele.
-
-**Decisione proposta**: autorizzare il Job pairlab. In alternativa, lavoro locale
-proseguibile senza spesa: estensione del corpus (più famiglie/problemi per split),
-baseline OLMoE su calibration, e integrazione dei prompt del corpus come sonde KL della
-pipeline esistente (mapping calibration→profile, development→select, audit→audit).
-
----
-
-## Aggiornamento 2026-11-07 (estensione locale, nessuna spesa)
-
-Scelta dell'utente: estendere corpus e baseline locali senza Job a pagamento.
-
-### Corpus esteso (v1.1)
-
-- 21/21/22 problemi (calibration/development/audit), da 12/13/13. Nuova famiglia
-  **tables** (somma con riga TOTALE-trappola / join / aggregazione condizionale).
-- Nuove varianti: query insiemistica su chiusura di regole (`set_exact`), verifica di
-  assegnazione near-miss (viola esattamente un vincolo), bug-line con verifica del fix
-  (l'originale fallisce i test, il fix li passa — entrambi controllati in build),
-  reachable-set su grafi, domanda puntuale su documenti con **flip di evidenza**
-  (dev: 305 vs 312; audit: 1,0 vs 0,4), operatore composto a due passi e doppia
-  riscrittura (composizione), premesse contraddittorie, problema di calcolo esplicito.
-- Invariati: separazione strutturale degli split, auto-verifica di ogni gold in build,
-  determinismo (hash SHA-256 verificati su riesecuzione), niente esecuzione di codice
-  del modello. Audit split mai toccata dalle misure.
-
-### Baseline OLMoE-1B-7B rieseguita sul corpus esteso
-
-Stesse condizioni della v1 (locale, CPU, BF16, greedy, max 128 token, contratto stretto):
-
-| Split | Passati | Format failure | Report |
-| --- | --- | --- | --- |
-| development (21) | **1/21** | 14 | `runs/capability-baseline-olmoe.json` |
-| calibration (21) | **0/21** | 12 | `runs/capability-baseline-olmoe-calibration.json` |
-
-Unico passaggio pieno: `table_join_dev` (join fra tabelle, 40 = gold).
-Quasi-passaggi e trappole confermate (formato corretto, contenuto errato):
-
-- **csp_check** (entrambi gli split): risposto "yes" a un'assegnazione che viola
-  esattamente un vincolo — la trappola near-miss morde.
-- **prog_out_dev** (closure late-binding): `[0, 1, 2]` invece di `[2, 2, 2]`.
-- **evidence_point_dev**: 307 invece di 305 — il flip di evidenza non è stato seguito.
-- **tools_search** (entrambi gli split): decisione di cercare corretta e documento gold
-  recuperato (dev: valore 940 giunto in risposta testuale; cal: 1850), ma JSON finale
-  non conforme → fallimento di forma su risposta sostanzialmente instradata.
-- **table_sum_cal**: 92 invece di 152 — coerente con la trappola della riga TOTALE.
-- **rules set queries**: sottoinsiemi errati (es. attesi 4 item, risposti 2 sbagliati).
-
-### Lettura d'insieme
-
-- Il corpus esteso discrimina di più: 42 problemi misurati su due split, con trappole
-  che producono errori **prevedibili e interpretabili**, non rumore.
-- Il collo di bottiglia di OLMoE-1B-7B-Instruct è doppio: conformità al contratto di
-  output (12–14 format failure su 21) e ragionamento su trappole strutturate. I due
-  effetti sono riportati separatamente per non confonderli.
-- Il modello piccolo resta un banco di prova della misura, non un surrogato del target
-  80B: nessuna inferenza sulla comprimibilità dell'80B è possibile da questi dati.
-- Il blocco sul modello reale è invariato: serve il Job pairlab (~10 USD) oppure,
-  restando locali, il prossimo passo naturale è usare questo corpus per una baseline
-  del **candidato GGUF/pruning OLMoE** già producibile in locale (pipeline esistente),
-  ottenendo il primo confronto appaiato originale↔candidato interamente gratuito.
+- Measures the small local OLMoE model only—says nothing about Qwen3-Next-80B compressibility or capability.
+- Condition C uses a deterministic token-overlap scaffold retriever (not live web search).
+- `N=13/21` per split suffices for qualitative diagnostics, not tight statistical power.
+- Related `PAIR-EXPERIMENT-1` status: `500/512` job showed `0.012–0.021` domain KL vs `1.38` control KL; `B=512` had no KL floor; `lambda` shift confirmed on OLMoE (`0.346 -> 0.027`); `test_pairlab` `11/11`, `test_moediet`+`test_architectures` `17/17`.
+- **Blocker:** real 80B BF16 measurement requires a paid HF Job (`config.hf.qwen3next.pairlab.json`, `rtx-pro-6000x2`, 3h timeout, ~`$10` est.). Free local follow-ups: expand corpus, run paired OLMoE pruned/GGUF comparisons, or feed corpus prompts into KL probes (`calibration -> profile`, `development -> select`, `audit -> audit`).
